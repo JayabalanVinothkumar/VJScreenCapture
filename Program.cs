@@ -54,12 +54,15 @@ public sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray = new();
     private readonly HotkeyWindow _hotkey = new();
     private bool _busy;
+    private readonly MainForm _main;
 
     public TrayApp()
     {
         App.Tray = _tray;
+        _main = new MainForm(CaptureFromWindow, CaptureFullScreen, OpenFolder);
 
         var menu = new ContextMenuStrip();
+        menu.Items.Add("Show Window", null, (s, e) => ShowMain());
         menu.Items.Add("Capture Region\tPrtScn", null, (s, e) => CaptureRegion());
         menu.Items.Add("Capture Full Screen", null, (s, e) => CaptureFullScreen());
         menu.Items.Add("Open Captures Folder", null, (s, e) => OpenFolder());
@@ -69,7 +72,7 @@ public sealed class TrayApp : ApplicationContext
         _tray.Icon = SystemIcons.Application;
         _tray.Text = "VJ Screen Capture";
         _tray.ContextMenuStrip = menu;
-        _tray.DoubleClick += (s, e) => CaptureRegion();
+        _tray.DoubleClick += (s, e) => ShowMain();
         _tray.Visible = true;
 
         _hotkey.OnHotkey = CaptureRegion;
@@ -77,15 +80,31 @@ public sealed class TrayApp : ApplicationContext
             _tray.ShowBalloonTip(4000, "VJ Screen Capture",
                 "PrtScn is used by another app (e.g. Snipping Tool). Use the tray menu instead.",
                 ToolTipIcon.Warning);
+
+        _main.Show();
     }
+
+    private void ShowMain()
+    {
+        _main.Show();
+        _main.WindowState = FormWindowState.Normal;
+        _main.Activate();
+    }
+
+    /// Called from the window's button: the window is hidden by CaptureRegion, then shown again.
+    private void CaptureFromWindow() => CaptureRegion();
 
     private void CaptureRegion()
     {
         if (_busy) return;
         _busy = true;
+        bool mainWasVisible = _main.Visible;
         try
         {
-            Thread.Sleep(120); // let any menu close before grabbing the screen
+            // Hide our own window so it is not part of the screenshot.
+            _main.Hide();
+            Application.DoEvents();
+            Thread.Sleep(200); // let menus close and the screen repaint
             var vs = SystemInformation.VirtualScreen;
             using var shot = Grab(vs);
             using var sel = new RegionSelector(shot, vs);
@@ -97,19 +116,30 @@ public sealed class TrayApp : ApplicationContext
                     App.Deliver(shot.Clone(r, PixelFormat.Format32bppArgb));
             }
         }
-        finally { _busy = false; }
+        finally
+        {
+            _busy = false;
+            if (mainWasVisible) ShowMain();
+        }
     }
 
     private void CaptureFullScreen()
     {
         if (_busy) return;
         _busy = true;
+        bool mainWasVisible = _main.Visible;
         try
         {
-            Thread.Sleep(120);
+            _main.Hide();
+            Application.DoEvents();
+            Thread.Sleep(200);
             App.Deliver(Grab(Screen.FromPoint(Cursor.Position).Bounds));
         }
-        finally { _busy = false; }
+        finally
+        {
+            _busy = false;
+            if (mainWasVisible) ShowMain();
+        }
     }
 
     private static Bitmap Grab(Rectangle area)
